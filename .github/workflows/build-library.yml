@@ -5,11 +5,16 @@ on:
       publish:
         description: "Publish the release (false = draft for review)"
         default: "false"
+      reuse_run:
+        description: "Reuse the downloads from this earlier run id (blank = download again)"
+        default: ""
 permissions:
   contents: write
+  actions: read
 jobs:
   fetch:
     name: Download books (one at a time, 2 s apart)
+    if: ${{ inputs.reuse_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -23,8 +28,9 @@ jobs:
   process:
     name: Clean and check (share ${{ matrix.shard }})
     needs: fetch
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 120
     strategy:
       fail-fast: true
       matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] }
@@ -36,13 +42,18 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-noto-core fonts-noto-cjk
           pip install lxml pillow
       - uses: actions/download-artifact@v4
-        with: { name: raw, path: raw }
+        with:
+          name: raw
+          path: raw
+          run-id: ${{ inputs.reuse_run || github.run_id }}
+          github-token: ${{ github.token }}
       - run: python tools/build.py process ${{ matrix.shard }} 8
       - uses: actions/upload-artifact@v4
         with: { name: "out-${{ matrix.shard }}", path: out/, retention-days: 2 }
   publish:
     name: Catalog and releases
     needs: process
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

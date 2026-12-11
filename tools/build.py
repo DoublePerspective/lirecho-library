@@ -11,10 +11,12 @@ MARK=re.compile(r'gutenb|guten\s*berg|pglaf', re.I)
 def has_mark(img_bytes):
     try: im=Image.open(io.BytesIO(img_bytes)).convert('L')
     except Exception: return False
-    im=im.resize((im.width*3, im.height*3))
+    f=min(3.0, 3600/max(im.width,im.height))  # small images are enlarged 3x for OCR; big ones capped at 3600 px
+    if f!=1: im=im.resize((max(1,int(im.width*f)), max(1,int(im.height*f))))
     with tempfile.NamedTemporaryFile(suffix='.png') as t:
         im.save(t.name)
-        txt=subprocess.run(['tesseract',t.name,'-','--psm','11'],capture_output=True,text=True).stdout
+        try: txt=subprocess.run(['tesseract',t.name,'-','--psm','11'],capture_output=True,text=True,timeout=180).stdout
+        except subprocess.TimeoutExpired: return True  # can't check it: treat as marked (cover replaced / book held)
     return bool(MARK.search(txt))
 def person(n):
     n=n.split('(')[0].strip().rstrip(',')
