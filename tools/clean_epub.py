@@ -6,13 +6,23 @@ RX=re.compile(r'gutenberg|pglaf', re.I)
 XHTML_NS='http://www.w3.org/1999/xhtml'
 def _local(t): return t.split('}')[-1] if isinstance(t,str) else ''
 LIC_START=re.compile(r'<(?:div|p|section|pre)[^>]*>\s*Updated editions will replace the previous one|<(?:div|p)[^>]*id="project-gutenberg-license"|<(?:p|div|pre)[^>]*>\s*\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG', re.I)
+def _balanced_end(s, start, tag):
+    depth=0; i=start
+    rx=re.compile(r'<(/?)%s\b[^>]*?(/?)>'%tag, re.I)
+    for m in rx.finditer(s, start):
+        if m.group(2): continue
+        depth+= -1 if m.group(1) else 1
+        if depth==0: return m.end()
+    return len(s)
 def clean_doc(data):
     s=data.decode('utf-8','replace')
     t=re.search(r'<title>(.*?)</title>',s,re.S)
-    if t and RX.search(t.group(1)) and re.search(r'LICEN[CS]E',t.group(1),re.I): return b'', True
     if t and RX.search(t.group(1)): s=s.replace(t.group(0),'<title></title>')
     s=re.sub(r'<header[^>]*id="pg-header"[^>]*>.*?</header>','',s,flags=re.S)
     s=re.sub(r'<section[^>]*id="pg-header"[^>]*>.*?</section>','',s,flags=re.S)
+    for pid_ in ('pg-header','pg-footer','pg-machine-header','pg-start-separator','pg-end-separator'):
+        m=re.search(r'<div[^>]*id="%s"[^>]*>'%pid_,s)
+        if m: s=s[:m.start()]+s[_balanced_end(s,m.start(),'div'):]
     s=re.sub(r'<footer[^>]*id="pg-footer"[^>]*>.*?(?:</footer>|(?=</body>))','',s,flags=re.S)
     s=re.sub(r'<section[^>]*id="pg-footer"[^>]*>.*?(?:</section>|(?=</body>))','',s,flags=re.S)
     m=LIC_START.search(s)
@@ -23,6 +33,18 @@ def clean_doc(data):
     s=re.sub(r'<meta [^>]*(?:gutenberg|pglaf)[^>]*/?>','',s,flags=re.I)
     s=re.sub(r'<link [^>]*href="[^"]*gutenberg[^"]*"[^>]*/?>','',s,flags=re.I)
     s=re.sub(r'<a [^>]*href="[^"]*(?:gutenberg|pglaf)[^"]*"[^>]*>(.*?)</a>',r'\1',s,flags=re.I|re.S)
+    # a mention inside ordinary prose (editors' notes): remove just that sentence
+    for _ in range(20):
+        m=RX.search(s)
+        if not m: break
+        a=m.start()
+        lt=s.rfind('<',0,a); gt=s.rfind('>',0,a)
+        if lt>gt: break   # inside a tag: leave to the block rule below
+        st=max(s.rfind('. ',0,a)+2 if s.rfind('. ',0,a)>gt else gt+1, s.rfind('? ',0,a)+2 if s.rfind('? ',0,a)>gt else gt+1, s.rfind('! ',0,a)+2 if s.rfind('! ',0,a)>gt else gt+1)
+        nxt=s.find('<',m.end()); nxt=len(s) if nxt<0 else nxt
+        ends=[x for x in (s.find('. ',m.end()),s.find('.<',m.end()),s.find('? ',m.end()),s.find('! ',m.end())) if 0<=x<nxt]
+        en=(min(ends)+1) if ends else nxt
+        s=s[:st]+s[en:].lstrip(' ') if ends else s[:st]+s[en:]
     # any stray mention left: remove just the paragraph-level block around it (regex on the smallest p/div)
     for _ in range(3):
         m=RX.search(s)

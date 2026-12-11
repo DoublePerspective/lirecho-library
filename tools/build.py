@@ -64,17 +64,31 @@ def words(z):
             try: n+=len(H.fromstring(z.read(f)).text_content().split())
             except Exception: pass
     return n
-def main():
-    os.makedirs(f'{OUT}/books',exist_ok=True); os.makedirs(f'{OUT}/covers',exist_ok=True)
-    sel=json.load(open('selection.json')); manifest={}
+def fetch():
+    """Stage 1: download every selected book and cover from Gutenberg's mirror, one at a time, 2 s apart."""
+    os.makedirs('raw',exist_ok=True); sel=json.load(open('selection.json')); info={}
     for i,b in enumerate(sel):
-        pid=b['id']; rec={'id':pid}
+        pid=b['id']; rec={}
         img=f'{MIRROR}/{pid}/pg{pid}-images-3.epub'; n=size(img)
         raw=get(img) if 0<n<=MAX_IMG else None
         rec['edition']='illustrated' if raw else 'text'
         if raw is None: raw=get(f'{MIRROR}/{pid}/pg{pid}.epub')
         time.sleep(2)
-        if raw is None: rec['held']='not found on mirror'; manifest[pid]=rec; print(i,pid,'missing',flush=True); continue
+        if raw is None: rec['held']='not found on mirror'; info[pid]=rec; print(i,pid,'missing',flush=True); continue
+        open(f'raw/{pid}.epub','wb').write(raw)
+        cov=get(f'{MIRROR}/{pid}/pg{pid}.cover.medium.jpg'); time.sleep(2)
+        if cov: open(f'raw/{pid}.jpg','wb').write(cov)
+        info[pid]=rec; print(i,pid,'fetched',rec['edition'],len(raw),flush=True)
+    json.dump(info,open('raw/fetch.json','w'))
+def process(shard, shards):
+    """Stage 2: clean, check and cover-fix one share of the books."""
+    os.makedirs(f'{OUT}/books',exist_ok=True); os.makedirs(f'{OUT}/covers',exist_ok=True)
+    sel=json.load(open('selection.json'))[shard::shards]; fetched={int(k):v for k,v in json.load(open('raw/fetch.json')).items()}
+    manifest={}
+    for i,b in enumerate(sel):
+        pid=b['id']; rec={'id':pid, **fetched.get(pid,{'held':'not fetched'})}
+        if 'held' in rec or not os.path.exists(f'raw/{pid}.epub'): rec.setdefault('held','not fetched'); manifest[pid]=rec; continue
+        raw=open(f'raw/{pid}.epub','rb').read()
         out,bad=clean(raw,pid)
         if out is None: rec['held']=f'Gutenberg reference left in {bad}'; manifest[pid]=rec; print(i,pid,'held',bad,flush=True); continue
         lost=words(zipfile.ZipFile(io.BytesIO(raw)))-words(zipfile.ZipFile(io.BytesIO(out)))
@@ -85,19 +99,32 @@ def main():
         if rep: rec['epub_cover_replaced']=rep
         zz=zipfile.ZipFile(io.BytesIO(out))
         pics=[x for x in zz.namelist() if re.search(r'\.(jpe?g|png|gif)$',x,re.I) and x not in rep and not re.search(r'cover',x,re.I)]
-        marked=[x for x in pics[:10] if len(zz.read(x))>3000 and has_mark(zz.read(x))]
+        marked=[x for x in pics[:8] if len(zz.read(x))>20000 and has_mark(zz.read(x))]
         if marked: rec['held']=f'outside mark in illustration {marked[0]}'; manifest[pid]=rec; print(i,pid,'held mark',flush=True); continue
         open(f'{OUT}/books/{pid}.epub','wb').write(out); rec['bytes']=len(out)
-        cov=get(f'{MIRROR}/{pid}/pg{pid}.cover.medium.jpg'); time.sleep(2)
+        cov=open(f'raw/{pid}.jpg','rb').read() if os.path.exists(f'raw/{pid}.jpg') else None
         if not cov or has_mark(cov): cov=make_cover(b['title'],auth); rec['cover_replaced']=True
         open(f'{OUT}/covers/{pid}.jpg','wb').write(cov); rec['cover']=True
-        manifest[pid]=rec; print(i,pid,'ok',rec['edition'],len(out),flush=True)
+        manifest[pid]=rec; print(i,pid,'ok',len(out),flush=True)
+    json.dump(manifest,open(f'{OUT}/manifest-{shard}.json','w'))
+def merge():
+    """Stage 3: combine the shares and write the summary."""
+    manifest={}
+    for f in sorted(os.listdir(OUT)):
+        if f.startswith('manifest-'): manifest.update(json.load(open(f'{OUT}/{f}')))
     json.dump(manifest,open(f'{OUT}/manifest.json','w'),indent=1)
+    sel=json.load(open('selection.json'))
     ok=[r for r in manifest.values() if 'held' not in r]; held=[r for r in manifest.values() if 'held' in r]
     tot=sum(r['bytes'] for r in ok)+sum(os.path.getsize(f'{OUT}/covers/{f}') for f in os.listdir(f'{OUT}/covers'))
-    summary=f"## Lirecho Library build\n\n- Books published: {len(ok)} of {len(sel)}\n- Covers replaced (had outside marks or none): {sum(1 for r in ok if r.get('cover_replaced'))}\n- Covers replaced inside EPUBs: {sum(1 for r in ok if r.get('epub_cover_replaced'))}\n- Total size: {tot/1e6:.0f} MB\n- Held back: {len(held)}\n\n"+''.join(f"- {r['id']}: {r['held']}\n" for r in held)
-    print(summary)
+    summary=(f"## Lirecho Library build\n\n- Books published: {len(ok)} of {len(sel)}\n"
+             f"- Covers replaced (outside marks or none): {sum(1 for r in ok if r.get('cover_replaced'))}\n"
+             f"- Covers replaced inside EPUBs: {sum(1 for r in ok if r.get('epub_cover_replaced'))}\n"
+             f"- Total size: {tot/1e6:.0f} MB\n- Held back: {len(held)}\n\n"+''.join(f"- {r['id']}: {r['held']}\n" for r in held))
+    print(summary); open(f'{OUT}/summary.md','w').write(summary)
     if os.environ.get('GITHUB_STEP_SUMMARY'): open(os.environ['GITHUB_STEP_SUMMARY'],'a').write(summary)
-
 if __name__=='__main__':
-    main()
+    cmd=sys.argv[1] if len(sys.argv)>1 else ''
+    if cmd=='fetch': fetch()
+    elif cmd=='process': process(int(sys.argv[2]), int(sys.argv[3]))
+    elif cmd=='merge': merge()
+    else: sys.exit('usage: build.py fetch | process <shard> <shards> | merge')

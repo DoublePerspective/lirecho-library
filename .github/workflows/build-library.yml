@@ -8,9 +8,26 @@ on:
 permissions:
   contents: write
 jobs:
-  build:
+  fetch:
+    name: Download books (one at a time, 2 s apart)
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install lxml pillow
+      - run: python tools/build.py fetch
+      - uses: actions/upload-artifact@v4
+        with: { name: raw, path: raw/, retention-days: 2, compression-level: 0 }
+  process:
+    name: Clean and check (share ${{ matrix.shard }})
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: true
+      matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,8 +35,23 @@ jobs:
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-noto-core fonts-noto-cjk
           pip install lxml pillow
-      - name: Download, clean and check the books
-        run: python tools/build.py
+      - uses: actions/download-artifact@v4
+        with: { name: raw, path: raw }
+      - run: python tools/build.py process ${{ matrix.shard }} 8
+      - uses: actions/upload-artifact@v4
+        with: { name: "out-${{ matrix.shard }}", path: out/, retention-days: 2 }
+  publish:
+    name: Catalog and releases
+    needs: process
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install lxml pillow
+      - uses: actions/download-artifact@v4
+        with: { pattern: "out-*", path: out, merge-multiple: true }
+      - run: python tools/build.py merge
       - name: Build the catalog
         run: |
           TAG=books-$(date -u +%Y%m%d)-${{ github.run_number }}
@@ -32,4 +64,4 @@ jobs:
         run: |
           DRAFT=$([ "${{ inputs.publish }}" = "true" ] || echo --draft)
           gh release create "$CTAG" out/covers/*.jpg $DRAFT --title "Lirecho Library covers ($CTAG)" --notes "Cover images for $TAG."
-          gh release create "$TAG" out/books/*.epub out/opds.zip out/manifest.json $DRAFT --title "Lirecho Library books ($TAG)" --notes-file <(python -c "import os;print(open(os.environ['GITHUB_STEP_SUMMARY']).read())")
+          gh release create "$TAG" out/books/*.epub out/opds.zip out/manifest.json $DRAFT --title "Lirecho Library books ($TAG)" --notes-file out/summary.md
