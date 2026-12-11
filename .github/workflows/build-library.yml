@@ -15,7 +15,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install lxml
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-noto-core fonts-noto-cjk
+          pip install lxml pillow
       - name: Download, clean and check the books
         run: python tools/build.py
       - name: Build the catalog

@@ -1,6 +1,6 @@
 """Static OPDS 1.2 (Atom) catalog for the Lirecho Library.
 usage: build_opds.py <books release tag> <covers release tag> [catalog base URL]"""
-import json, os, html, datetime, sys
+import json, os, html, datetime, sys, re
 TAG, CTAG = sys.argv[1], sys.argv[2]
 BASE = (sys.argv[3] if len(sys.argv) > 3 else 'https://doubleperspective.com/library/opds').rstrip('/')
 REL = 'https://github.com/DoublePerspective/lirecho-library/releases/download'
@@ -25,7 +25,7 @@ def head(fid, title, kind, self_href):
 def entry(b, m):
     pid = b['id']
     authors = ''.join(f'<author><name>{e(person(a["name"]))}</name></author>' for a in b['authors'])
-    subj = [s for s in b['subjects'] if '--' not in s][:4]
+    subj = [s for s in b['subjects'] if '--' not in s and not re.fullmatch(r'[A-Z]{1,3}', s)][:4]
     cats = ''.join(f'<category term="{e(s)}" label="{e(s)}"/>' for s in subj)
     cover = (f'<link rel="http://opds-spec.org/image" href="{REL}/{CTAG}/{pid}.jpg" type="image/jpeg"/>'
              f'<link rel="http://opds-spec.org/image/thumbnail" href="{REL}/{CTAG}/{pid}.jpg" type="image/jpeg"/>') if m.get('cover') else ''
