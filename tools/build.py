@@ -90,7 +90,7 @@ def process(shard, shards):
         if 'held' in rec or not os.path.exists(f'raw/{pid}.epub'): rec.setdefault('held','not fetched'); manifest[pid]=rec; continue
         raw=open(f'raw/{pid}.epub','rb').read()
         out,bad=clean(raw,pid)
-        if out is None: rec['held']=f'Gutenberg reference left in {bad}'; manifest[pid]=rec; print(i,pid,'held',bad,flush=True); continue
+        if out is None: rec['held']=f'source notice left in {bad}'; manifest[pid]=rec; print(i,pid,'held',bad,flush=True); continue
         lost=words(zipfile.ZipFile(io.BytesIO(raw)))-words(zipfile.ZipFile(io.BytesIO(out)))
         rec['removed_words']=lost
         if lost>MAX_EXTRA_LOSS: rec['held']=f'{lost} words removed (check by hand)'; manifest[pid]=rec; print(i,pid,'held loss',lost,flush=True); continue
