@@ -10,7 +10,7 @@ The books are published as release files in this repository. The app reads the c
 - The texts come from public-domain editions transcribed by Project Gutenberg volunteers. As Gutenberg's licence allows, the Project Gutenberg name, header and licence have been removed, which leaves plain public-domain texts. Project Gutenberg has not reviewed or endorsed these files.
 
 ## Rebuild
-`tools/parse_rdf.py` (catalog data) → `tools/select.py` (selection rules) → `tools/fetch_clean.py` (download from Gutenberg's mirror, 2 s apart, and clean) → `tools/build_opds.py` (OPDS 1.2 catalog).
+`tools/parse_rdf.py` (catalog data) → `tools/select_books.py` (selection rules) → `tools/fetch_clean.py` (download from Gutenberg's mirror, 2 s apart, and clean) → `tools/build_opds.py` (OPDS 1.2 catalog).
 
 ## Problems
 Wrong book, bad text or a rights question: doubleperspective.contact@gmail.com. Anything raised about rights is removed while it is checked.
