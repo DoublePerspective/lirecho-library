@@ -1,0 +1,33 @@
+name: Build Lirecho Library
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the release (false = draft for review)"
+        default: "false"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install lxml
+      - name: Download, clean and check the books
+        run: python tools/build.py
+      - name: Build the catalog
+        run: |
+          TAG=books-$(date -u +%Y%m%d)-${{ github.run_number }}
+          CTAG=covers-$(date -u +%Y%m%d)-${{ github.run_number }}
+          echo "TAG=$TAG" >> $GITHUB_ENV; echo "CTAG=$CTAG" >> $GITHUB_ENV
+          python tools/build_opds.py "$TAG" "$CTAG"
+          (cd out && zip -qr opds.zip opds)
+      - name: Publish releases
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          DRAFT=$([ "${{ inputs.publish }}" = "true" ] || echo --draft)
+          gh release create "$CTAG" out/covers/*.jpg $DRAFT --title "Lirecho Library covers ($CTAG)" --notes "Cover images for $TAG."
+          gh release create "$TAG" out/books/*.epub out/opds.zip out/manifest.json $DRAFT --title "Lirecho Library books ($TAG)" --notes-file <(python -c "import os;print(open(os.environ['GITHUB_STEP_SUMMARY']).read())")
