@@ -25,20 +25,24 @@ def person(n):
     return n
 def fix_epub_covers(epub, title, author):
     z=zipfile.ZipFile(io.BytesIO(epub)); names=z.namelist(); replaced=[]
-    opf=next((n for n in names if n.endswith('.opf')),None); targets=set()
+    opf=next((n for n in names if n.endswith('.opf')),None); targets=set(); covers=set()
     if opf:
         o=z.read(opf).decode('utf-8','replace'); base=posixpath.dirname(opf)
         cid=re.search(r'<meta[^>]*name="cover"[^>]*content="([^"]+)"',o)
         for m in re.finditer(r'<item [^>]*>',o):
             it=m.group(0); href=re.search(r'href="([^"]+)"',it); iid=re.search(r'id="([^"]+)"',it)
             if not href: continue
-            if 'cover-image' in it or (cid and iid and iid.group(1)==cid.group(1)) or ('image/' in it and re.search(r'cover|title',href.group(1),re.I)):
-                targets.add(posixpath.normpath(posixpath.join(base,href.group(1))))
+            path=posixpath.normpath(posixpath.join(base,href.group(1)))
+            if 'cover-image' in it or (cid and iid and iid.group(1)==cid.group(1)) or ('image/' in it and re.search(r'cover',href.group(1),re.I)):
+                covers.add(path)
+            elif 'image/' in it and re.search(r'title',href.group(1),re.I):
+                targets.add(path)
     out=io.BytesIO()
     with zipfile.ZipFile(out,'w') as zo:
         for n in names:
             d=z.read(n)
-            if n in targets and re.search(r'\.(jpe?g|png)$',n,re.I) and has_mark(d):
+            # every cover is replaced with a Lirecho cover (OCR can miss small source marks); title-page art only if marked
+            if re.search(r'\.(jpe?g|png)$',n,re.I) and (n in covers or (n in targets and has_mark(d))):
                 d=make_cover(title,author,'PNG' if n.lower().endswith('.png') else 'JPEG'); replaced.append(n)
             zo.writestr(zipfile.ZipInfo('mimetype') if n=='mimetype' else n, d, compress_type=zipfile.ZIP_STORED if n=='mimetype' else zipfile.ZIP_DEFLATED)
     return out.getvalue(), replaced
@@ -105,7 +109,7 @@ def process(shard, shards):
         if marked: rec['held']=f'outside mark in illustration {marked[0]}'; manifest[pid]=rec; print(i,pid,'held mark',flush=True); continue
         open(f'{OUT}/books/{pid}.epub','wb').write(out); rec['bytes']=len(out)
         cov=open(f'raw/{pid}.jpg','rb').read() if os.path.exists(f'raw/{pid}.jpg') else None
-        if not cov or has_mark(cov): cov=make_cover(b['title'],auth); rec['cover_replaced']=True
+        cov=make_cover(b['title'],auth); rec['cover_replaced']=True  # always our own cover
         open(f'{OUT}/covers/{pid}.jpg','wb').write(cov); rec['cover']=True
         manifest[pid]=rec; print(i,pid,'ok',len(out),flush=True)
     json.dump(manifest,open(f'{OUT}/manifest-{shard}.json','w'))
